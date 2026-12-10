@@ -61,7 +61,7 @@ pub fn get_scheduled_jobs(
     );
 }
 
-/// Collect asynchronous jobs queued for execution.
+/// Collect asynchronous jobs queued for execution, returning whether both claims succeeded.
 ///
 /// Clears and refills `jobs` in place to reuse the existing allocation.
 pub fn get_async_jobs(
@@ -69,7 +69,8 @@ pub fn get_async_jobs(
     config: &Config,
     jobs: &mut HashMap<i64, Job>,
     limit: i64,
-) {
+) -> bool {
+    let mut ok = true;
     jobs.clear();
     // Bounded, SKIP LOCKED claim — see get_scheduled_jobs for the rationale.
     let query = "UPDATE dbms_job.all_async_jobs AS j SET this_date = current_timestamp WHERE j.job IN (SELECT a.job FROM dbms_job.all_async_jobs a WHERE a.this_date IS NULL ORDER BY a.job LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING j.job, j.what, j.log_user, j.schema_user";
@@ -85,12 +86,15 @@ pub fn get_async_jobs(
                 jobs.insert(job.job, job);
             }
         }
-        Err(err) => dlog!(
-            config,
-            "ERROR",
-            "can't execute statement, {}",
-            pg_error_text(&err)
-        ),
+        Err(err) => {
+            ok = false;
+            dlog!(
+                config,
+                "ERROR",
+                "can't execute statement, {}",
+                pg_error_text(&err)
+            );
+        }
     }
 
     let query = "UPDATE dbms_job.all_scheduled_jobs AS j SET this_date = current_timestamp WHERE j.job IN (SELECT s.job FROM dbms_job.all_scheduled_jobs s WHERE s.this_date IS NULL AND s.interval IS NULL AND s.next_date <= current_timestamp ORDER BY s.next_date LIMIT $1 FOR UPDATE SKIP LOCKED) RETURNING j.job, j.what, j.log_user, j.schema_user";
@@ -106,12 +110,15 @@ pub fn get_async_jobs(
                 jobs.insert(job.job, job);
             }
         }
-        Err(err) => dlog!(
-            config,
-            "ERROR",
-            "can't execute statement, {}",
-            pg_error_text(&err)
-        ),
+        Err(err) => {
+            ok = false;
+            dlog!(
+                config,
+                "ERROR",
+                "can't execute statement, {}",
+                pg_error_text(&err)
+            );
+        }
     }
 
     dlog!(
@@ -120,6 +127,7 @@ pub fn get_async_jobs(
         "Found {} asynchronous jobs to run",
         jobs.len()
     );
+    ok
 }
 
 /// Remove a job from the async queue (or fallback to scheduled).

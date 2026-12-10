@@ -95,6 +95,7 @@ fn main() {
     let mut next_worker_id: u64 = 1;
     let mut scheduled_jobs: HashMap<i64, Job> = HashMap::new();
     let mut async_jobs: HashMap<i64, Job> = HashMap::new();
+    let mut rescan_async = false;
     let mut previous_async_exec = Instant::now();
     let mut previous_scheduled_exec = Instant::now();
     let job_stats = Arc::new(JobStats::default());
@@ -231,17 +232,52 @@ fn main() {
         let mut async_count = 0usize;
         let mut scheduled_count = 0usize;
 
+        let drain = config.enable_notify && config.drain_async_jobs;
         if let Some(client) = dbh.as_mut() {
             config_invalidated = false;
             if config.enable_notify {
-                let mut notifications = client.notifications();
-                collect_notifications(
-                    &mut notifications,
+                if drain {
+                    await_worker_slot(
+                        &mut running_workers,
+                        effective_max_workers(&config),
+                        &config,
+                        &mut last_saturation_log,
+                        &terminate_flag,
+                    );
+                    if terminate_flag.load(Ordering::Relaxed) {
+                        break;
+                    }
+                }
+                let scan_now = drain && (startup || rescan_async);
+                let wait = (!scan_now).then(|| Duration::from_secs_f64(config.nap_time));
+                let result = collect_notifications(
+                    &mut client.notifications(),
                     &config,
-                    Duration::from_secs_f64(config.nap_time),
+                    wait,
                     &mut async_count,
                     &mut scheduled_count,
                 );
+                if let Err(err) = result {
+                    dlog!(
+                        &config,
+                        "ERROR",
+                        "notification error: {}",
+                        pg_error_text(&err)
+                    );
+                    if drain {
+                        drop(dbh.take());
+                        config_invalidated = true;
+                        startup = true;
+                        sleep_interruptible(
+                            &terminate_flag,
+                            Duration::from_secs_f64(config.startup_delay),
+                        );
+                        continue;
+                    }
+                }
+                if scan_now {
+                    async_count = 1;
+                }
             } else {
                 // Pure-poll mode (enable_notify=off): the daemon does not LISTEN,
                 // so there is nothing to collect. Sleep until the next scan is due
@@ -291,7 +327,11 @@ fn main() {
 
         if async_count > 0 || startup {
             if let Some(client) = dbh.as_mut() {
-                get_async_jobs(client, &config, &mut async_jobs, claim_limit);
+                let claims_ok = get_async_jobs(client, &config, &mut async_jobs, claim_limit);
+                if drain {
+                    rescan_async = !async_jobs.is_empty();
+                    config_invalidated = !claims_ok;
+                }
             }
             previous_async_exec = Instant::now();
         }
@@ -307,15 +347,16 @@ fn main() {
                 );
             }
             previous_scheduled_exec = Instant::now();
-            if config_invalidated {
+            if config_invalidated && !drain {
                 thread::sleep(Duration::from_secs_f64(config.startup_delay));
                 startup = true;
                 continue;
             }
         }
 
-        config_invalidated = false;
-        startup = false;
+        // If a later claim failed, dispatch jobs already claimed successfully
+        // before reconnecting. Otherwise their rows would stay marked running.
+        startup = config_invalidated;
 
         // Stale-job reaping now runs on the maintenance thread (see
         // maintenance_loop), so a saturated pool blocking the dispatch below can
@@ -353,6 +394,12 @@ fn main() {
 
         if args.single {
             break;
+        }
+        if config_invalidated {
+            sleep_interruptible(
+                &terminate_flag,
+                Duration::from_secs_f64(config.startup_delay),
+            );
         }
     }
 
@@ -453,54 +500,26 @@ fn tally_notification<N: NotificationLike>(
 /// Collect the notifications driving this dispatch cycle, tallying them per
 /// channel into `async_count` / `scheduled_count`.
 ///
-/// Blocks up to `nap_time` for the *first* notification so the idle loop stays
-/// cheap, then drains any others that are already buffered WITHOUT blocking a
-/// second `nap_time`. This is the crux of the dispatch latency: the postgres
-/// `TimeoutIter` resets its delay on every notification and only returns `None`
-/// after a full `nap_time` of silence, so reusing it to drain would tax every
-/// dispatch with one extra `nap_time` of latency. `wait_first` is therefore
-/// invoked at most once per cycle.
+/// If a wait is requested, block only for the first notification. When a
+/// queue rescan is due, consume buffered messages (including scheduled-job
+/// notifications) without waiting for a new one.
 fn collect_notifications<S: NotificationSource>(
     source: &mut S,
     config: &Config,
-    nap_time: Duration,
+    wait: Option<Duration>,
     async_count: &mut usize,
     scheduled_count: &mut usize,
-) {
-    match source.wait_first(nap_time) {
-        Ok(Some(notification)) => {
-            tally_notification(config, &notification, async_count, scheduled_count)
-        }
-        // Nothing arrived this cycle: do not poll again, leave the tallies at 0.
-        Ok(None) => return,
-        Err(err) => {
-            dlog!(
-                config,
-                "ERROR",
-                "notification error: {}",
-                pg_error_text(&err)
-            );
-            return;
-        }
+) -> Result<(), postgres::Error> {
+    if let Some(timeout) = wait {
+        let Some(n) = source.wait_first(timeout)? else {
+            return Ok(());
+        };
+        tally_notification(config, &n, async_count, scheduled_count);
     }
-
-    loop {
-        match source.next_buffered() {
-            Ok(Some(notification)) => {
-                tally_notification(config, &notification, async_count, scheduled_count)
-            }
-            Ok(None) => break,
-            Err(err) => {
-                dlog!(
-                    config,
-                    "ERROR",
-                    "notification error: {}",
-                    pg_error_text(&err)
-                );
-                break;
-            }
-        }
+    while let Some(n) = source.next_buffered()? {
+        tally_notification(config, &n, async_count, scheduled_count);
     }
+    Ok(())
 }
 
 /// The maximum number of concurrent worker threads to keep in flight.
@@ -742,6 +761,7 @@ fn default_config() -> Config {
         idle_in_transaction_timeout: 0.0,
         allow_concurrent_schedulers: false,
         enable_notify: true,
+        drain_async_jobs: false,
     }
 }
 
@@ -833,6 +853,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn immediate_rescan_collects_buffered_notifications_without_waiting() {
+        let mut source = FakeSource::new(
+            None,
+            vec![
+                FakeNotification::new("dbms_job_scheduled_notify"),
+                FakeNotification::new("dbms_job_async_notify"),
+            ],
+        );
+        let (mut async_count, mut scheduled_count) = (0, 0);
+        collect_notifications(
+            &mut source,
+            &default_config(),
+            None,
+            &mut async_count,
+            &mut scheduled_count,
+        )
+        .unwrap();
+        assert_eq!(source.wait_first_calls, 0);
+        assert_eq!((async_count, scheduled_count), (1, 1));
+    }
+
     // The whole point of the refactor: across a dispatch cycle the loop blocks
     // at most ONCE (the first notification). Everything else is drained without
     // blocking, so a cycle can never cost two nap_times.
@@ -851,10 +893,11 @@ mod tests {
         collect_notifications(
             &mut source,
             &config,
-            Duration::from_millis(100),
+            Some(Duration::from_millis(100)),
             &mut async_count,
             &mut scheduled_count,
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             source.wait_first_calls, 1,
@@ -875,10 +918,11 @@ mod tests {
         collect_notifications(
             &mut source,
             &config,
-            Duration::from_millis(100),
+            Some(Duration::from_millis(100)),
             &mut async_count,
             &mut scheduled_count,
-        );
+        )
+        .unwrap();
 
         assert_eq!(source.wait_first_calls, 1);
         assert_eq!(source.next_buffered_calls, 0, "idle cycle must not drain");
@@ -905,10 +949,11 @@ mod tests {
         collect_notifications(
             &mut source,
             &config,
-            nap_time,
+            Some(nap_time),
             &mut async_count,
             &mut scheduled_count,
-        );
+        )
+        .unwrap();
         let elapsed = start.elapsed();
 
         assert!(

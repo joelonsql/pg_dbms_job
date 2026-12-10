@@ -60,6 +60,8 @@ pub struct Config {
     /// notify queue. For a fully NOTIFY-free deployment also drop the notify
     /// triggers (`CALL dbms_job.set_notify(false)`) so submits stop emitting.
     pub enable_notify: bool,
+    /// Check for more immediate jobs after a nonempty batch before waiting.
+    pub drain_async_jobs: bool,
 }
 
 /// Controls how much job-execution history is written to
@@ -255,6 +257,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         assert!(config.debug);
         assert_eq!(config.pidfile, "/tmp/test.pid");
@@ -298,6 +301,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let cloned = config.clone();
         assert_eq!(cloned.pidfile, config.pidfile);

@@ -287,6 +287,18 @@ pub fn read_config(config_file: &str, config: &mut Config, dbinfo: &mut DbInfo, 
                         );
                     }
                 }
+                "drain_async_jobs" => {
+                    let enabled = val.parse::<i32>().unwrap_or(config.drain_async_jobs as i32) != 0;
+                    if config.drain_async_jobs != enabled {
+                        config.drain_async_jobs = enabled;
+                        dlog!(
+                            config,
+                            "LOG",
+                            "Setting drain_async_jobs to {}",
+                            enabled as i32
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -427,6 +439,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         }
     }
 
@@ -496,6 +509,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: "".to_string(),
@@ -726,6 +740,7 @@ log_truncate_on_rotation=1
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -762,6 +777,7 @@ log_truncate_on_rotation=1
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -815,6 +831,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -878,6 +895,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -914,6 +932,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -956,6 +975,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -996,6 +1016,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1033,6 +1054,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1075,6 +1097,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1111,6 +1134,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1149,6 +1173,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1191,6 +1216,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1229,6 +1255,7 @@ port=notanumber
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),

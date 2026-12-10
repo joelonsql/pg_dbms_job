@@ -396,6 +396,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         }
     }
 
@@ -487,6 +488,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         // Should print to stderr without crashing
         dprint(&config, "LOG", "stderr fallback");
@@ -622,6 +624,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         dprint(&cfg, "LOG", "date formatted");
         flush_logger();
@@ -890,6 +893,7 @@ mod tests {
             idle_in_transaction_timeout: 0.0,
             allow_concurrent_schedulers: false,
             enable_notify: true,
+            drain_async_jobs: false,
         };
         dprint(&cfg, "LOG", "stderr fallback before reopen");
         reopen_logger();

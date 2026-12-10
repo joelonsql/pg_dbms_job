@@ -16,6 +16,7 @@ PostgreSQL extension to schedules and manages jobs in a job queue similar to Ora
 * [Installation](#installation)
 * [Manage the extension](#manage-the-extension)
 * [Running the scheduler](#running-the-scheduler)
+  - [Drain queued async jobs](#drain-queued-async-jobs)
 * [Configuration](#configuration)
 * [Jobs definition](#jobs-definition)
   - [Scheduled jobs](#scheduled-jobs)
@@ -776,6 +777,39 @@ VACUUM FULL dbms_job.all_scheduled_jobs, dbms_job.all_async_jobs;
 ```
 
 If you have a very high job submission rate that generates thousands of `NOTIFY` per second you should disable `NOTIFY` and run in pure-polling mode — see [Disabling NOTIFY (pure-polling mode)](#disabling-notify-pure-polling-mode) below.
+
+## Drain queued async jobs
+
+With a backlog of immediate jobs, one notification can cover several
+batches. Set `drain_async_jobs=1` to let the Rust scheduler check
+for another batch as soon as a worker is available. After an empty
+scan it resumes waiting for a notification or the usual poll. This
+setting defaults to `0` and takes effect when `enable_notify=1`.
+
+To try it, build the daemon from this checkout with Rust 1.100 or
+later and restart it with your usual configuration and these settings.
+
+```sh
+cargo build --manifest-path rust/Cargo.toml --release --locked
+```
+
+```ini
+enable_notify=1
+drain_async_jobs=1
+```
+
+Use the resulting `rust/target/release/pg_dbms_job` with your
+existing SQL triggers. You can compare the two loops by changing
+`drain_async_jobs` and reloading the configuration.
+
+To test a multi-batch burst with one notification, use a disposable
+database with the stock 3.2.2 extension installed, local trust
+authentication, and Python with psycopg 3.2.4 or later.
+
+```sh
+python3 ci/drain_async_jobs_test.py --dsn "$DSN" \
+  --daemon rust/target/release/pg_dbms_job
+```
 
 ## [Disabling NOTIFY (pure-polling mode)](#disabling-notify-pure-polling-mode)
 
