@@ -299,9 +299,28 @@ pub fn read_config(config_file: &str, config: &mut Config, dbinfo: &mut DbInfo, 
                         );
                     }
                 }
+                "advisory_notify" => {
+                    let enabled = val.parse::<i32>().unwrap_or(config.advisory_notify as i32) != 0;
+                    if config.advisory_notify != enabled {
+                        config.advisory_notify = enabled;
+                        dlog!(
+                            config,
+                            "LOG",
+                            "Setting advisory_notify to {}",
+                            enabled as i32
+                        );
+                    }
+                }
                 _ => {}
             }
         }
+    }
+    if config.enable_notify && config.advisory_notify && config.allow_concurrent_schedulers {
+        dprint(
+            config,
+            "WARNING",
+            "advisory_notify requires a single scheduler; skipping the advisory sleep lock",
+        );
     }
 }
 
@@ -440,6 +459,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         }
     }
 
@@ -510,6 +530,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: "".to_string(),
@@ -741,6 +762,7 @@ log_truncate_on_rotation=1
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -778,6 +800,7 @@ log_truncate_on_rotation=1
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -832,6 +855,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -896,6 +920,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -933,6 +958,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -976,6 +1002,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1017,6 +1044,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1055,6 +1083,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1098,6 +1127,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1135,6 +1165,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1174,6 +1205,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1217,6 +1249,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),
@@ -1256,6 +1289,7 @@ port=notanumber
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let mut dbinfo = DbInfo {
             host: String::new(),

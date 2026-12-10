@@ -17,6 +17,7 @@ PostgreSQL extension to schedules and manages jobs in a job queue similar to Ora
 * [Manage the extension](#manage-the-extension)
 * [Running the scheduler](#running-the-scheduler)
   - [Drain queued async jobs](#drain-queued-async-jobs)
+  - [Try advisory wakeups for immediate jobs](#advisory-wakeups)
 * [Configuration](#configuration)
 * [Jobs definition](#jobs-definition)
   - [Scheduled jobs](#scheduled-jobs)
@@ -808,6 +809,84 @@ authentication, and Python with psycopg 3.2.4 or later.
 
 ```sh
 python3 ci/drain_async_jobs_test.py --dsn "$DSN" \
+  --daemon rust/target/release/pg_dbms_job
+```
+
+## Advisory wakeups
+
+Advisory wakeups are opt-in and require a **single scheduler**. Use them
+when the async job table records every job and its only listener
+needs a wakeup to scan the table. While the scheduler is busy, an
+insert can commit silently. Any other consumer of the async channel
+must be able to tolerate those silent submissions.
+
+### Try it on an existing 3.2.2 installation
+
+Build the daemon as described in [Drain queued async jobs](#drain-queued-async-jobs).
+Advisory mode also enables that draining loop. You can omit the
+`drain_async_jobs` setting when `advisory_notify=1`.
+
+Stop the old daemon through your usual service manager. Start
+`rust/target/release/pg_dbms_job` with your usual configuration and
+the following settings. The new daemon works with the original trigger
+during this step.
+
+```ini
+enable_notify=1
+advisory_notify=1
+allow_concurrent_schedulers=0
+```
+
+As the extension owner, point `DSN` at the scheduler's database and
+enable the advisory trigger. The scripts use PostgreSQL 15 or later
+and expect the extension's normal enabled async trigger. If you had
+previously chosen pure polling, first enable the standard triggers
+with `CALL dbms_job.set_notify(true)`.
+
+```sh
+psql "$DSN" -X -f sql/enable_advisory_notify.sql
+```
+
+To return to the previous behavior, restore the original trigger
+first, then set `advisory_notify=0` and reload the daemon. You can
+also switch back to your previous binary after restoring the trigger.
+
+```sh
+psql "$DSN" -X -f sql/disable_advisory_notify.sql
+```
+
+The two scripts switch the async trigger between functions. Your
+original function, including any local changes to it, is preserved.
+The scheduled-jobs trigger keeps sending its usual notifications.
+Run the disable script before changing modes with
+`dbms_job.set_notify()` or upgrading the extension.
+
+### How it works
+
+The submitter tries a shared transaction-level advisory lock on the
+two-integer key `(8901, 7301)`. Reserve this key in the scheduler's
+database. If the lock succeeds, the submitter holds it until commit
+or rollback and skips the wakeup. If it fails, the trigger calls
+ordinary two-argument `pg_notify` with the original channel and
+payload.
+
+The scheduler keeps claiming batches while it has work. Before
+sleeping it tries the exclusive session lock on the same key. If a
+silent submitter is still in a transaction, the scheduler retries and
+checks the queue in the meantime. Once it gets the lock, it checks
+the queue again in a fresh statement, then waits only if it is empty.
+New submitters now send a wakeup. On wakeup or timeout the scheduler
+releases the lock and scans again. A disconnect releases the session
+lock. Long-running submit transactions can keep the scheduler checking
+the queue more often.
+
+To exercise the protocol on an empty disposable database with the
+extension and advisory trigger installed, run the integration test
+as the extension owner using a local trust-authenticated connection
+and Python with psycopg 3.2.4 or later.
+
+```sh
+python3 ci/advisory_notify_test.py --dsn "$DSN" \
   --daemon rust/target/release/pg_dbms_job
 ```
 

@@ -397,6 +397,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         }
     }
 
@@ -489,6 +490,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         // Should print to stderr without crashing
         dprint(&config, "LOG", "stderr fallback");
@@ -625,6 +627,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         dprint(&cfg, "LOG", "date formatted");
         flush_logger();
@@ -894,6 +897,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         dprint(&cfg, "LOG", "stderr fallback before reopen");
         reopen_logger();

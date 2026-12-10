@@ -62,6 +62,8 @@ pub struct Config {
     pub enable_notify: bool,
     /// Check for more immediate jobs after a nonempty batch before waiting.
     pub drain_async_jobs: bool,
+    /// Drain immediate jobs and coordinate idle sleep with the async trigger.
+    pub advisory_notify: bool,
 }
 
 /// Controls how much job-execution history is written to
@@ -258,6 +260,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         assert!(config.debug);
         assert_eq!(config.pidfile, "/tmp/test.pid");
@@ -302,6 +305,7 @@ mod tests {
             allow_concurrent_schedulers: false,
             enable_notify: true,
             drain_async_jobs: false,
+            advisory_notify: false,
         };
         let cloned = config.clone();
         assert_eq!(cloned.pidfile, config.pidfile);

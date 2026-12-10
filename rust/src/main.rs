@@ -232,7 +232,9 @@ fn main() {
         let mut async_count = 0usize;
         let mut scheduled_count = 0usize;
 
-        let drain = config.enable_notify && config.drain_async_jobs;
+        let advisory =
+            config.enable_notify && config.advisory_notify && !config.allow_concurrent_schedulers;
+        let drain = advisory || (config.enable_notify && config.drain_async_jobs);
         if let Some(client) = dbh.as_mut() {
             config_invalidated = false;
             if config.enable_notify {
@@ -249,14 +251,18 @@ fn main() {
                     }
                 }
                 let scan_now = drain && (startup || rescan_async);
-                let wait = (!scan_now).then(|| Duration::from_secs_f64(config.nap_time));
-                let result = collect_notifications(
-                    &mut client.notifications(),
-                    &config,
-                    wait,
-                    &mut async_count,
-                    &mut scheduled_count,
-                );
+                let result = if advisory && !scan_now {
+                    wait_for_async_work(client, &config, &mut async_count, &mut scheduled_count)
+                } else {
+                    let wait = (!scan_now).then(|| Duration::from_secs_f64(config.nap_time));
+                    collect_notifications(
+                        &mut client.notifications(),
+                        &config,
+                        wait,
+                        &mut async_count,
+                        &mut scheduled_count,
+                    )
+                };
                 if let Err(err) = result {
                     dlog!(
                         &config,
@@ -265,6 +271,7 @@ fn main() {
                         pg_error_text(&err)
                     );
                     if drain {
+                        // A failed wait or unlock may have left the sleep lock held.
                         drop(dbh.take());
                         config_invalidated = true;
                         startup = true;
@@ -275,7 +282,7 @@ fn main() {
                         continue;
                     }
                 }
-                if scan_now {
+                if scan_now || advisory {
                     async_count = 1;
                 }
             } else {
@@ -425,6 +432,50 @@ fn main() {
 
     dprint(&config, "LOG", "pg_dbms_job scheduler stopped.");
     shutdown_logger();
+}
+
+/// Coordinate idle sleep with the async insert trigger. Both lock calls and
+/// the queue check are separate autocommit statements on the LISTEN session.
+fn wait_for_async_work(
+    client: &mut Client,
+    config: &Config,
+    async_count: &mut usize,
+    scheduled_count: &mut usize,
+) -> Result<(), postgres::Error> {
+    collect_notifications(
+        &mut client.notifications(),
+        config,
+        None,
+        async_count,
+        scheduled_count,
+    )?;
+    if *async_count != 0 || *scheduled_count != 0 {
+        return Ok(());
+    }
+
+    // Keep this pair in sync with the async insert trigger. A submitter
+    // holding the shared transaction lock may commit without sending NOTIFY.
+    let armed: bool = client
+        .query_one("SELECT pg_catalog.pg_try_advisory_lock(8901, 7301)", &[])?
+        .get(0);
+    if !armed {
+        thread::sleep(Duration::from_millis(1));
+        return Ok(());
+    }
+
+    // Previous silent submitters are now finished, and subsequent submitters
+    // must notify. Take a fresh snapshot before waiting for that notification.
+    let ready: bool = client.query_one(
+        "SELECT EXISTS (SELECT FROM dbms_job.all_async_jobs WHERE this_date IS NULL FOR UPDATE SKIP LOCKED)", &[],
+    )?.get(0);
+    if !ready {
+        let timeout = Duration::from_secs_f64(config.nap_time.min(config.job_queue_interval));
+        if let Some(n) = client.notifications().wait_first(timeout)? {
+            tally_notification(config, &n, async_count, scheduled_count);
+        }
+    }
+    client.query_one("SELECT pg_catalog.pg_advisory_unlock(8901, 7301)", &[])?;
+    Ok(())
 }
 
 /// The minimal view of a backend notification the main loop needs: enough to
@@ -762,6 +813,7 @@ fn default_config() -> Config {
         allow_concurrent_schedulers: false,
         enable_notify: true,
         drain_async_jobs: false,
+        advisory_notify: false,
     }
 }
 
